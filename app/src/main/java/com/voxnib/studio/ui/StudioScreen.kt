@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CenterFocusStrong
@@ -73,11 +74,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.voxnib.studio.ai.AiChatViewModel
 import com.voxnib.studio.viewport.CameraBridge
 import com.voxnib.studio.viewport.CameraPreset
 import com.voxnib.studio.viewport.VoxelCanvasView
@@ -100,6 +103,9 @@ fun StudioScreen(
     var canvasViewRef by remember { mutableStateOf<VoxelCanvasView?>(null) }
     var showTimelineSheet by remember { mutableStateOf(false) }
     var showMcpSheet by remember { mutableStateOf(false) }
+    var showAiChatSheet by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current
+    val aiChatVm = remember { AiChatViewModel() }
     var showColorPickerSheet by remember { mutableStateOf(false) }
     var showProjectsSheet by remember { mutableStateOf(false) }
     var showStampsSheet by remember { mutableStateOf(false) }
@@ -117,6 +123,10 @@ fun StudioScreen(
 
     LaunchedEffect(StudioColors.current) {
         vm.syncThemeBg(StudioColors.current.bg.toArgb())
+    }
+
+    LaunchedEffect(Unit) {
+        aiChatVm.initialize(appContext)
     }
 
     LaunchedEffect(vm.statusMessage) {
@@ -198,6 +208,7 @@ fun StudioScreen(
                         vm.requestCameraPreset(presets[presetIdx])
                     },
                     onOpenMcp = { showMcpSheet = true },
+                    onOpenAiChat = { showAiChatSheet = true },
                     onOpenMenu = { showMenuSheet = true }
                 )
 
@@ -313,7 +324,17 @@ fun StudioScreen(
             vm = vm,
             onRequestStartBridge = onStartMcp,
             onStopBridge = onStopMcp,
+            onOpenAiChat = {
+                showMcpSheet = false
+                showAiChatSheet = true
+            },
             onDismiss = { showMcpSheet = false }
+        )
+    }
+    if (showAiChatSheet) {
+        AiChatSheet(
+            chatVm = aiChatVm,
+            onDismiss = { showAiChatSheet = false }
         )
     }
     if (showProjectsSheet) {
@@ -353,6 +374,7 @@ fun StudioScreen(
             onOpenRenderStudio = { showRenderStudioSheet = true },
             onExportTurntableGif = onExportTurntableGif,
             onOpenThemes = { showThemeSheet = true },
+            onOpenAiChat = { showAiChatSheet = true },
             onOpenMcp = { showMcpSheet = true },
             onDismiss = { showMenuSheet = false }
         )
@@ -387,6 +409,7 @@ private fun TopStudioBar(
     onFitCamera: () -> Unit,
     onCyclePreset: () -> Unit,
     onOpenMcp: () -> Unit,
+    onOpenAiChat: () -> Unit,
     onOpenMenu: () -> Unit
 ) {
     Row(
@@ -430,6 +453,16 @@ private fun TopStudioBar(
             }
             IconButton(onClick = onCyclePreset, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Default.CenterFocusStrong, "Camera Preset", tint = StudioColors.TextPrimary, modifier = Modifier.size(18.dp))
+            }
+
+            // In-App AI Chat sparkle button
+            IconButton(onClick = onOpenAiChat, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    contentDescription = "AI Chat",
+                    tint = StudioColors.AccentPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
 
             // MCP pill

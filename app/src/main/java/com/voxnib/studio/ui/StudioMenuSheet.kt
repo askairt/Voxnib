@@ -40,6 +40,7 @@ fun StudioMenuSheet(
     onOpenRenderStudio: () -> Unit,
     onExportTurntableGif: () -> Unit,
     onOpenThemes: () -> Unit,
+    onOpenAiChat: () -> Unit,
     onOpenMcp: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -123,6 +124,9 @@ fun StudioMenuSheet(
             HorizontalDivider(color = StudioColors.Border)
             MenuSectionHeader("STUDIO & MCP")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                MenuActionCard("Voxnib AI", "In-app AI chat", Modifier.weight(1f)) {
+                    onDismiss(); onOpenAiChat()
+                }
                 MenuActionCard("Theme & UI Scale", "12 themes · 70–125%", Modifier.weight(1f)) {
                     onDismiss(); onOpenThemes()
                 }

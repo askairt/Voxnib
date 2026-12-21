@@ -214,8 +214,18 @@ fun AiSettingsSheet(
 
             SettingsLabel("TOOL CALLING")
             ToggleRow(
+                title = if (draft.proMode) "Pro Mode (ON)" else "Pro Mode",
+                subtitle = "Full toolset, procedural 3D animation engine, auto-retry & multi-angle critique.",
+                checked = draft.proMode,
+                onCheckedChange = { draft = draft.copy(proMode = it) }
+            )
+            ToggleRow(
                 title = if (draft.compactToolSet) "Compact tool set (curated core tools)" else "Full tool set (all $toolCount tools)",
-                subtitle = "Compact sends far fewer tokens per request.",
+                subtitle = if (draft.proMode) {
+                    "Overridden while Pro Mode is on: all $toolCount tools are sent."
+                } else {
+                    "Compact sends far fewer tokens per request."
+                },
                 checked = draft.compactToolSet,
                 onCheckedChange = { draft = draft.copy(compactToolSet = it) }
             )

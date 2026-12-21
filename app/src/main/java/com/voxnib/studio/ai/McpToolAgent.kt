@@ -1,7 +1,9 @@
 package com.voxnib.studio.ai
 
 import com.voxnib.studio.mcp.McpProtocol
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 
@@ -13,6 +15,9 @@ sealed interface AgentEvent {
     data class ToolCalls(val records: List<ToolCallRecord>) : AgentEvent
     data class Usage(val total: TokenUsage) : AgentEvent
     data class StepStarted(val step: Int) : AgentEvent
+
+    /** The current step's stream dropped and is being retried from scratch. */
+    data class StreamReset(val reason: String) : AgentEvent
 }
 
 data class AgentRunResult(
@@ -33,10 +38,14 @@ data class AgentRunResult(
 class McpToolAgent(
     private val client: OpenAiChatClient,
     private val protocol: McpProtocol,
-    private val settings: AiSettings
+    private val settings: AiSettings,
+    private val retryDelaysMs: List<Long> = PRO_MODE_RETRY_DELAYS_MS
 ) {
     private val toolDefs: List<OpenAiToolDef> by lazy {
-        McpOpenAiSchemaConverter.convertTools(protocol.getToolsJson(), settings.compactToolSet)
+        McpOpenAiSchemaConverter.convertTools(
+            protocol.getToolsJson(),
+            compact = settings.compactToolSet && !settings.proMode
+        )
     }
 
     fun buildSystemPrompt(): String {
@@ -50,6 +59,10 @@ class McpToolAgent(
             appendLine("- Call `render_view` (e.g. `yaw=45, pitch=28`) to visually verify your 3D model before you finish.")
             appendLine("- Only call the provided tools with valid arguments; never invent tool names.")
             appendLine("- Response style: ${settings.verbosity.promptInstruction}")
+            if (settings.proMode) {
+                appendLine()
+                appendLine(PRO_MODE_GUIDE)
+            }
             if (settings.voxelCraftGuide) {
                 appendLine()
                 appendLine(VOXEL_CRAFT_GUIDE)
@@ -73,6 +86,11 @@ class McpToolAgent(
         onEvent: (AgentEvent) -> Unit = {}
     ): AgentRunResult {
         val cleanSettings = settings.sanitized()
+        val effectiveMaxToolSteps = if (cleanSettings.proMode) {
+            maxOf(cleanSettings.maxToolSteps, PRO_MODE_MIN_TOOL_STEPS)
+        } else {
+            cleanSettings.maxToolSteps
+        }
         val messages = ArrayList<OpenAiMessage>()
         messages.add(OpenAiMessage.system(buildSystemPrompt()))
         for (msg in history) {
@@ -99,15 +117,15 @@ class McpToolAgent(
         var stoppedByStepLimit = false
         var finalText = ""
 
-        while (steps < cleanSettings.maxToolSteps) {
+        while (steps < effectiveMaxToolSteps) {
             currentCoroutineContext().ensureActive()
             steps++
             onEvent(AgentEvent.StepStarted(steps))
 
             val streamedText = StringBuilder()
             val streamedReasoning = StringBuilder()
-            val response = client.chatCompletionStream(
-                ChatRequest(
+            val response = chatWithRetry(
+                request = ChatRequest(
                     baseUrl = cleanSettings.baseUrl,
                     apiKey = cleanSettings.apiKey,
                     model = cleanSettings.model,
@@ -115,17 +133,23 @@ class McpToolAgent(
                     tools = if (toolDefs.isEmpty()) emptyList() else toolDefs,
                     temperature = cleanSettings.temperature,
                     reasoningEffort = cleanSettings.reasoningEffort.apiValue
-                )
-            ) { textDelta, reasoningDelta ->
-                if (reasoningDelta.isNotEmpty()) {
-                    streamedReasoning.append(reasoningDelta)
-                    onEvent(AgentEvent.ReasoningDelta(reasoningDelta))
+                ),
+                onRetry = {
+                    streamedText.setLength(0)
+                    streamedReasoning.setLength(0)
+                    onEvent(AgentEvent.StreamReset("Network dropped, retrying request…"))
+                },
+                onDelta = { textDelta, reasoningDelta ->
+                    if (reasoningDelta.isNotEmpty()) {
+                        streamedReasoning.append(reasoningDelta)
+                        onEvent(AgentEvent.ReasoningDelta(reasoningDelta))
+                    }
+                    if (textDelta.isNotEmpty()) {
+                        streamedText.append(textDelta)
+                        onEvent(AgentEvent.AssistantDelta(textDelta))
+                    }
                 }
-                if (textDelta.isNotEmpty()) {
-                    streamedText.append(textDelta)
-                    onEvent(AgentEvent.AssistantDelta(textDelta))
-                }
-            }
+            )
             usageTotal = usageTotal + response.usage
             onEvent(AgentEvent.Usage(usageTotal))
 
@@ -238,8 +262,8 @@ class McpToolAgent(
 
         if (!stoppedByCircuitBreaker) {
             stoppedByStepLimit = true
-            val note = if (steps >= cleanSettings.maxToolSteps) {
-                "Stopped after reaching the max tool steps limit (${cleanSettings.maxToolSteps}). Raise Max Steps in AI Settings to continue."
+            val note = if (steps >= effectiveMaxToolSteps) {
+                "Stopped after reaching the max tool steps limit ($effectiveMaxToolSteps). Raise Max Steps in AI Settings to continue."
             } else {
                 "Stopped."
             }
@@ -260,6 +284,33 @@ class McpToolAgent(
             stoppedByStepLimit = stoppedByStepLimit,
             reasoning = reasoningTurns.joinToString("\n\n")
         )
+    }
+
+    /**
+     * Streams one completion. In Pro Mode a transient socket drop is retried up to
+     * [retryDelaysMs].size times with the given backoff; the caller resets its buffers via [onRetry]
+     * so the retried stream is not appended twice.
+     */
+    private suspend fun chatWithRetry(
+        request: ChatRequest,
+        onRetry: () -> Unit,
+        onDelta: (textDelta: String, reasoningDelta: String) -> Unit
+    ): ChatResponse {
+        val maxRetries = if (settings.proMode) retryDelaysMs.size else 0
+        var attempt = 0
+        while (true) {
+            try {
+                return client.chatCompletionStream(request, onDelta)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt >= maxRetries || !isTransientNetworkError(e)) throw e
+                val waitMs = retryDelaysMs[attempt]
+                attempt++
+                onRetry()
+                delay(waitMs)
+            }
+        }
     }
 
     private fun buildModelFacingResult(toolName: String, result: McpToolResult): String {
@@ -285,6 +336,39 @@ class McpToolAgent(
     companion object {
         const val CIRCUIT_BREAKER_THRESHOLD = 3
         const val MAX_TOOL_RESULT_CHARS = 4000
+        const val PRO_MODE_MIN_TOOL_STEPS = 16
+        val PRO_MODE_RETRY_DELAYS_MS: List<Long> = listOf(1_000L, 2_000L)
+
+        private val TRANSIENT_NETWORK_MARKERS = listOf(
+            "software caused connection abort",
+            "connection reset",
+            "connection abort",
+            "connection closed",
+            "broken pipe",
+            "timed out",
+            "timeout",
+            "unexpected end of stream",
+            "socket closed",
+            "stream closed"
+        )
+        private val EOF_PATTERN = Regex("\\beof\\b")
+
+        /** True when a failure looks like a dropped socket rather than an HTTP/API error. */
+        internal fun isTransientNetworkError(error: Throwable): Boolean {
+            val message = generateSequence(error) { it.cause }
+                .mapNotNull { it.message }
+                .joinToString(" ")
+                .lowercase()
+            if (message.isBlank()) return false
+            if (TRANSIENT_NETWORK_MARKERS.any { message.contains(it) }) return true
+            return EOF_PATTERN.containsMatchIn(message)
+        }
+
+        const val PRO_MODE_GUIDE: String = """Pro Mode workflow:
+1. Plan before sculpting: pick a hue-shifted palette with PBR materials (`matte`/`metal`/`emissive`), a readable 3D silhouette, and a named layer stack (e.g. Base / Structure / Details / Lights).
+2. Prefer `render_procedural_animation` for multi-layer scenes, smooth primitives (`box`, `sphere`, `ellipsoid`, `cylinder`, `cone`, `pyramid`, `line`), and multi-frame animations (`bounceY`, `offset`, `scale`, `rotateY90`, `visible`). Refine fine details afterwards with `set_voxels` / `paint_voxels` / `batch_calls`.
+3. After rendering, call `render_view` from at least two angles (e.g. hero `yaw=45, pitch=28` and opposite `yaw=-135, pitch=24`) to inspect silhouette, grounding, depth, and materials.
+4. Patch weak proportions, floating voxels, or flat faces in one clean pass before finishing."""
 
         const val VOXEL_CRAFT_GUIDE: String = """3D Voxel Craft & Quality Rules:
 1. Volume & Grounding:

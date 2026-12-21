@@ -17,13 +17,14 @@ Built with Kotlin + Jetpack Compose, Material 3, C++20, and OpenGL ES 3.0.
   - **MagicaVoxel `.vox` I/O** with **`MATL` material chunk persistence** (`_type`, `_emit`, `_metal`, `_rough`) across autosave reloads, manual Save/Open, and MCP `export_vox` / `import_vox`.
   - Exports **`.obj` + `.mtl`**, **`.glb` (glTF 2.0 binary)**, **isometric/perspective `.png`**, and **360° turntable `.gif` (GIF89a)**.
 - **In-App Voxnib AI Chat**
-  - Drives all **49 live MCP tools** in-process via `McpBridgeService.protocol` — no Termux or external server required.
+  - Drives all **50 live MCP tools** in-process via `McpBridgeService.protocol` — no Termux or external server required.
   - Accessible from the **sparkle icon** in the top bar, **Studio Menu → STUDIO & MCP → Voxnib AI**, and the **Termux MCP Bridge** sheet (**Open In-App AI Chat**).
-  - OpenAI-compatible SSE streaming client (`HttpURLConnection`, JSON fallback, `<think>` / `reasoning_content` extraction, stop/cancel, sanitized errors).
-  - Provider presets: **OpenAI**, **OpenRouter**, **DeepSeek**, **Token Harbor**, **Gemini (OpenAI-compat)**, **Ollama / Local**, and **Custom**.
+  - OpenAI-compatible SSE streaming client (`HttpURLConnection`, JSON fallback, `<think>` / `reasoning_content` extraction, throttled `StreamBuffer` UI updates, **Reasoning Effort** picker, `keepScreenOn` while streaming, stop/cancel, sanitized errors).
+  - Provider presets: **OpenAI**, **OpenRouter**, **DeepSeek**, **Token Harbor**, **Gemini (OpenAI-compat)**, **Ollama / Local**, and **Custom** — with native Gemini `/v1beta/models` listing and URL normalization.
   - API keys encrypted at rest with **Android Keystore (AES-256-GCM)**; HTTPS enforced with cleartext HTTP allowed only for `localhost`, `127.0.0.1`, and `10.0.2.2`.
-  - Curated 21-tool compact 3D set (or full 49-tool catalog), **Voxel Craft & Quality Guide**, live model context (`get_model_info` + `voxnib://model/palette`), `render_view` vision feedback, optional **Attach 3D render PNG**, and a 3-strike circuit breaker.
-- **Termux MCP Bridge (49 tools, 4 resources, 3 prompts)**
+  - **Pro Mode**: full 50-tool catalog, `ProceduralVoxelEngine` (`render_procedural_animation` JSON spec for multi-layer/multi-frame 3D scenes & PBR materials in one Undo step), 16-step floor, transient network auto-retry (`1s`/`2s`), and `PRO` header badge.
+  - Curated 22-tool compact 3D set (or full 50-tool catalog), **Voxel Craft & Quality Guide**, live model context (`get_model_info` + `voxnib://model/palette`), `render_view` vision feedback, optional **Attach 3D render PNG**, and a 3-strike circuit breaker.
+- **Termux MCP Bridge (50 tools, 4 resources, 3 prompts)**
   - Binds to `http://127.0.0.1:38422/mcp` inside a `dataSync` foreground service with optional bearer token.
   - Resources: `voxnib://model/info`, `voxnib://model/palette`, `voxnib://model/preview.png`, `voxnib://server/tools`.
   - Prompts: `voxel_character`, `isometric_room`, `lowpoly_prop`.
@@ -46,6 +47,7 @@ Prebuilt APKs are published on GitHub Actions under [Releases](https://github.co
 
 ### Recent Changes
 
+- **v0.3.0** — Added **Pro Mode** (`ProceduralVoxelEngine` + `render_procedural_animation` MCP tool, full 50-tool mode, 16-step floor, transient network auto-retry, `PRO` badge), **Reasoning Effort** picker, `keepScreenOn` during streaming, Gemini model fetch & URL normalization, throttled thinking stream rendering, and typed/flexible MCP `batch_calls`.
 - **v0.2.1** — Persist palette materials (`emissive`, `metal`, `matte`, roughness) across app reload, `.vox` Save/Open, and MCP `export_vox`/`import_vox` via MagicaVoxel `MATL` chunks; added README.
 - **v0.2.0** — Added in-app Voxnib AI chat (OpenAI-compatible SSE streaming, Keystore-encrypted keys, 49 MCP tools in-process, compact 21-tool mode, voxel craft guide, `render_view` vision feedback).
 - **v0.1.0** — Initial native Android release with C++20 voxel engine, PBR ShaderMod viewport, Cycles path tracer, and Termux MCP bridge.
@@ -61,9 +63,9 @@ app/src/main/cpp/engine/
   voxel_tools.h/.cpp        3D sculpting & selection operations
   vox_io.h/.cpp             MagicaVoxel .vox I/O (SIZE/XYZI/RGBA/MATL) & OBJ export
 app/src/main/java/com/voxnib/studio/
-  ai/                       AiChatViewModel, AiSettings/Store, OpenAiCompatClient, McpToolAgent
+  ai/                       AiChatViewModel, AiSettings/Store, AiEndpoints, OpenAiCompatClient, McpToolAgent, ProceduralVoxelEngine, ThinkingTextFormatter
   engine/                   NativeVoxelEngine, VoxelCommandTarget
-  mcp/                      McpProtocol (49 tools), McpHttpServer, McpBridgeService
+  mcp/                      McpProtocol (50 tools), McpHttpServer, McpBridgeService
   storage/                  AutosaveManager, GlbExporter, GifEncoder, TurntableGifExporter, StampLibrary
   ui/                       StudioScreen, AiChatSheet, AiSettingsSheet, McpBridgeSheet, RenderStudioSheet, ...
   viewport/                 VoxelCanvasView (GLES 3.0), VoxelSoftwareRenderer, CameraBridge

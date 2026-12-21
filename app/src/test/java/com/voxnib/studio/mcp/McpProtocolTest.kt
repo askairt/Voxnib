@@ -510,4 +510,25 @@ class McpProtocolTest {
         assertEquals(2, engine.getVoxel(1, 0, 0))
         assertEquals(3, engine.getVoxel(2, 0, 0))
     }
+
+    @Test
+    fun renderProceduralAnimationBuildsModelAndMaterialsInOneUndoStep() {
+        val (proto, engine) = createProtocol()
+        val txBefore = engine.txBegan
+        val resp = JSONObject(
+            proto.handleJsonRpc(
+                """{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"render_procedural_animation","arguments":{
+                    "palette":{"glow":{"color":"#FFE066","type":"emissive","emission":1.5}},
+                    "shapes":[{"type":"box","x0":1,"y0":0,"z0":1,"x1":2,"y1":1,"z1":2,"color":"glow"}]
+                }}}"""
+            )!!
+        )
+        assertFalse(resp.getJSONObject("result").getBoolean("isError"))
+        val payload = JSONObject(resp.getJSONObject("result").getJSONArray("content").getJSONObject(0).getString("text"))
+        assertTrue(payload.getBoolean("ok"))
+        assertEquals(8, payload.getInt("voxelsWritten"))
+        assertEquals(txBefore + 1, engine.txBegan)
+        assertEquals(VoxelMaterialType.EMISSIVE, engine.mats[1].type)
+        assertEquals(1, engine.getVoxel(1, 0, 1))
+    }
 }

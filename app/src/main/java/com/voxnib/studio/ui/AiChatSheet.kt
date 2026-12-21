@@ -199,8 +199,22 @@ fun AiChatSheet(
                     color = StudioColors.TextMuted
                 )
                 Spacer(Modifier.weight(1f))
+                if (chatVm.settings.proMode) {
+                    Text(
+                        "PRO",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = StudioColors.AccentPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(StudioColors.AccentPrimary.copy(alpha = 0.18f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
-                    if (chatVm.settings.compactToolSet) "compact tools" else "full tools",
+                    if (chatVm.settings.compactToolSet && !chatVm.settings.proMode) "compact tools" else "full tools",
                     fontSize = 10.sp,
                     color = StudioColors.TextMuted
                 )

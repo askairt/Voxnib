@@ -235,6 +235,7 @@ class AiChatViewModel {
                 sessionUsage = usageAtStart + event.total
             }
             is AgentEvent.StepStarted -> Unit
+            is AgentEvent.StreamReset -> buffer.reset()
         }
     }
 
@@ -308,6 +309,14 @@ class AiChatViewModel {
             synchronized(lock) {
                 if (reasoning.isNotEmpty()) reasoning.append("\n\n")
                 reasoning.append(block)
+            }
+        }
+
+        fun reset() {
+            synchronized(lock) {
+                text.setLength(0)
+                reasoning.setLength(0)
+                textFinal = false
             }
         }
 

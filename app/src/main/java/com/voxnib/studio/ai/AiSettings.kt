@@ -102,6 +102,7 @@ data class AiSettings(
     val showThinking: Boolean = false,
     val verbosity: AiVerbosity = AiVerbosity.BALANCED,
     val voxelCraftGuide: Boolean = true,
+    val proMode: Boolean = false,
     val reasoningEffort: AiReasoningEffort = AiReasoningEffort.AUTO
 ) {
     fun sanitized(): AiSettings {

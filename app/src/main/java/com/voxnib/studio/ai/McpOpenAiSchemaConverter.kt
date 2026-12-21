@@ -40,6 +40,7 @@ object McpOpenAiSchemaConverter {
     val COMPACT_TOOL_NAMES: List<String> = listOf(
         "get_model_info",
         "new_model",
+        "render_procedural_animation",
         "fill_box",
         "fill_sphere",
         "fill_cylinder",

@@ -1,5 +1,6 @@
 package com.voxnib.studio.mcp
 
+import com.voxnib.studio.ai.ProceduralVoxelEngine
 import com.voxnib.studio.engine.VoxelCommandTarget
 import com.voxnib.studio.engine.VoxelEdit
 import com.voxnib.studio.engine.VoxelMaterialType
@@ -438,6 +439,11 @@ class McpProtocol(
                 JSONObject().put("executed", maxCalls).put("results", results).toString()
             }
 
+            "render_procedural_animation" -> {
+                val res = ProceduralVoxelEngine.render(engine, args)
+                res.toJson().toString()
+            }
+
             "add_layer" -> {
                 val idx = engine.addLayer(args.optString("name", ""))
                 JSONObject().put("layerIndex", idx).toString()
@@ -823,6 +829,21 @@ class McpProtocol(
                     )
             ),
             listOf("calls")
+        )
+
+        add(
+            "render_procedural_animation",
+            "Render a multi-layer, multi-frame 3D voxel model/animation from a declarative JSON spec in ONE atomic Undo step. Supports palette with PBR materials (matte/metal/emissive), shapes (box, sphere, ellipsoid, cylinder, cone, pyramid, line, voxels), mirrorX/Y/Z, hollow, and per-frame transforms (offset, bounceY, scale, rotateY90, visible).",
+            JSONObject()
+                .put("width", intProp("Optional volume width 1..128"))
+                .put("height", intProp("Optional volume height 1..128"))
+                .put("depth", intProp("Optional volume depth 1..128"))
+                .put("resetModel", boolProp("Reset volume before rendering"))
+                .put("clearActive", boolProp("Clear active layer before rendering"))
+                .put("palette", JSONObject().put("type", "object").put("description", "Map of key -> #RRGGBB or {color, type, emission, metallic, roughness}"))
+                .put("layers", JSONArrayProp("Array of {name, shapes, mirrorX, mirrorY, mirrorZ, hollow, transform}"))
+                .put("shapes", JSONArrayProp("Shorthand single-layer array of shape objects"))
+                .put("frames", JSONArrayProp("Array of {durationMs, transforms: {layerName: {offset, bounceY, scale, rotateY90, visible}}}"))
         )
 
         add("add_layer", "Add a new voxel layer and make it active.", JSONObject().put("name", strProp("Layer name")))

@@ -126,14 +126,15 @@ class McpToolAgentTest {
     private fun toolCall(id: String, name: String, args: String) =
         OpenAiToolCall(id = id, name = name, argumentsJson = args)
 
-    private fun settings(maxSteps: Int = 12, vision: Boolean = true, compact: Boolean = true) = AiSettings(
+    private fun settings(maxSteps: Int = 12, vision: Boolean = true, compact: Boolean = true, proMode: Boolean = false) = AiSettings(
         presetId = "openai",
         baseUrl = "https://api.openai.com/v1",
         model = "mock-model",
         apiKey = "test-key",
         maxToolSteps = maxSteps,
         visionEnabled = vision,
-        compactToolSet = compact
+        compactToolSet = compact,
+        proMode = proMode
     )
 
     @Test
@@ -323,5 +324,46 @@ class McpToolAgentTest {
         assertTrue(summary.contains("16×16×16"))
         assertTrue(summary.contains("Layer 1"))
         assertTrue(summary.contains("#FF6B4A"))
+    }
+
+    @Test
+    fun proModeUsesFullToolsetEnforcesMinStepsAndInjectsGuide() = runBlocking {
+        val target = FakeVoxelTarget()
+        val proto = protocol(target)
+        val client = ScriptedClient(
+            listOf(ChatResponse("Ready!", emptyList(), "stop", TokenUsage(1, 1, 2)))
+        )
+        val agent = McpToolAgent(client, proto, settings(maxSteps = 4, compact = true, proMode = true))
+        val result = agent.run(history = emptyList(), userPrompt = "Build hero")
+        assertEquals("Ready!", result.finalText)
+        val req = client.requests.single()
+        assertEquals(proto.toolCount, req.tools.size)
+        assertTrue(req.messages[0].content!!.contains("Pro Mode workflow"))
+        assertTrue(req.messages[0].content!!.contains("render_procedural_animation"))
+    }
+
+    @Test
+    fun proModeRetriesTransientNetworkDropAndEmitsStreamReset() = runBlocking {
+        val target = FakeVoxelTarget()
+        val proto = protocol(target)
+        var attempts = 0
+        val flakyClient = object : OpenAiChatClient {
+            override suspend fun chatCompletion(request: ChatRequest): ChatResponse {
+                attempts++
+                if (attempts == 1) throw java.io.IOException("Software caused connection abort")
+                return ChatResponse("Recovered!", emptyList(), "stop", TokenUsage(2, 3, 5))
+            }
+        }
+        val events = ArrayList<AgentEvent>()
+        val agent = McpToolAgent(
+            flakyClient,
+            proto,
+            settings(proMode = true),
+            retryDelaysMs = listOf(1L, 1L)
+        )
+        val result = agent.run(history = emptyList(), userPrompt = "retry test", onEvent = { events.add(it) })
+        assertEquals(2, attempts)
+        assertEquals("Recovered!", result.finalText)
+        assertTrue(events.any { it is AgentEvent.StreamReset })
     }
 }

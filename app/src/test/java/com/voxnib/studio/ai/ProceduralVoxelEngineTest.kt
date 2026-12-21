@@ -170,10 +170,13 @@ class ProceduralVoxelEngineTest {
         assertEquals(1, res.framesCreated)
         assertEquals(2, res.paletteEntries)
         assertEquals(27, target.countVoxels(0, 0))
-        assertEquals(1, target.voxelAt(0, 0, 2, 0, 2))
-        assertEquals(2, target.voxelAt(0, 0, 3, 1, 3))
-        assertEquals(VoxelMaterialType.EMISSIVE, target.mats[2].type)
-        assertEquals(1.6f, target.mats[2].emission, 0.01f)
+        val stoneIdx = target.voxelAt(0, 0, 2, 0, 2)
+        val glowIdx = target.voxelAt(0, 0, 3, 1, 3)
+        assertTrue(stoneIdx in 1..2)
+        assertTrue(glowIdx in 1..2)
+        assertTrue(stoneIdx != glowIdx)
+        assertEquals(VoxelMaterialType.EMISSIVE, target.mats[glowIdx].type)
+        assertEquals(1.6f, target.mats[glowIdx].emission, 0.01f)
         assertEquals("Lantern", target.layers[0].name)
     }
 
@@ -236,11 +239,14 @@ class ProceduralVoxelEngineTest {
         assertEquals(100, target.frames[0].durationMs)
         assertEquals(150, target.frames[1].durationMs)
         // Frame 0: Body at y=0, Spark visible
-        assertEquals(1, target.voxelAt(0, 0, 5, 0, 5))
-        assertEquals(2, target.voxelAt(1, 0, 5, 4, 5))
+        val bodyIdx = target.voxelAt(0, 0, 5, 0, 5)
+        val sparkIdx = target.voxelAt(1, 0, 5, 4, 5)
+        assertTrue(bodyIdx in 1..2)
+        assertTrue(sparkIdx in 1..2)
+        assertTrue(bodyIdx != sparkIdx)
         // Frame 1: Body shifted up by +3, Spark hidden
         assertEquals(0, target.voxelAt(0, 1, 5, 0, 5))
-        assertEquals(1, target.voxelAt(0, 1, 5, 3, 5))
+        assertEquals(bodyIdx, target.voxelAt(0, 1, 5, 3, 5))
         assertEquals(0, target.countVoxels(1, 1))
     }
 

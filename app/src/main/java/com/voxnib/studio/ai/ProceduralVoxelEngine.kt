@@ -93,19 +93,33 @@ object ProceduralVoxelEngine {
                 spec.has("sizeX") || spec.has("sizeY") || spec.has("sizeZ")) &&
             (sx != info.sizeX || sy != info.sizeY || sz != info.sizeZ)
 
-        // Parse palette + material definitions
+        // Parse palette + material definitions deterministically (org.json keys() order is unspecified)
         val paletteMap = LinkedHashMap<String, PaletteEntry>()
         val paletteObj = spec.optJSONObject("palette")
-        var nextIdx = 1
         if (paletteObj != null) {
-            val keys = paletteObj.keys()
-            while (keys.hasNext() && nextIdx < 256) {
-                val key = keys.next()
-                if (key == "." || key == "empty") continue
+            val sortedKeys = paletteObj.keys().asSequence().toList()
+                .filter { it != "." && it != "empty" }
+                .sorted()
+            val usedIndices = HashSet<Int>()
+            // Pass 1: honor entries that specify an explicit palette index
+            for (key in sortedKeys) {
+                val obj = paletteObj.optJSONObject(key) ?: continue
+                if (!obj.has("index")) continue
+                val entry = parsePaletteEntry(obj, 1) ?: continue
+                paletteMap[key] = entry
+                usedIndices.add(entry.index)
+            }
+            // Pass 2: assign remaining entries to the next free slots starting at 1
+            var nextIdx = 1
+            for (key in sortedKeys) {
+                if (key in paletteMap) continue
+                while (nextIdx < 256 && nextIdx in usedIndices) nextIdx++
+                if (nextIdx >= 256) break
                 val raw = paletteObj.opt(key) ?: continue
                 val entry = parsePaletteEntry(raw, nextIdx) ?: continue
                 paletteMap[key] = entry
-                nextIdx = max(nextIdx + 1, entry.index + 1)
+                usedIndices.add(entry.index)
+                nextIdx++
             }
         }
 

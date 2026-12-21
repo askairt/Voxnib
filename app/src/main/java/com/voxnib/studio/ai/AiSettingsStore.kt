@@ -30,6 +30,7 @@ object AiSettingsStore {
     private const val KEY_SHOW_THINKING = "show_thinking"
     private const val KEY_VERBOSITY = "verbosity"
     private const val KEY_VOXEL_CRAFT_GUIDE = "voxel_craft_guide"
+    private const val KEY_REASONING_EFFORT = "reasoning_effort"
 
     private const val KEYSTORE = "AndroidKeyStore"
     private const val KEY_ALIAS = "voxnib_ai_api_key"
@@ -52,7 +53,8 @@ object AiSettingsStore {
             compactToolSet = prefs.getBoolean(KEY_COMPACT, defaults.compactToolSet),
             showThinking = prefs.getBoolean(KEY_SHOW_THINKING, defaults.showThinking),
             verbosity = AiVerbosity.fromId(prefs.getString(KEY_VERBOSITY, defaults.verbosity.id)),
-            voxelCraftGuide = prefs.getBoolean(KEY_VOXEL_CRAFT_GUIDE, defaults.voxelCraftGuide)
+            voxelCraftGuide = prefs.getBoolean(KEY_VOXEL_CRAFT_GUIDE, defaults.voxelCraftGuide),
+            reasoningEffort = AiReasoningEffort.fromId(prefs.getString(KEY_REASONING_EFFORT, defaults.reasoningEffort.id))
         ).sanitized()
     }
 
@@ -70,6 +72,7 @@ object AiSettingsStore {
             .putBoolean(KEY_SHOW_THINKING, clean.showThinking)
             .putString(KEY_VERBOSITY, clean.verbosity.id)
             .putBoolean(KEY_VOXEL_CRAFT_GUIDE, clean.voxelCraftGuide)
+            .putString(KEY_REASONING_EFFORT, clean.reasoningEffort.id)
             .apply()
         writeApiKey(context, clean.apiKey)
     }

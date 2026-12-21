@@ -420,9 +420,10 @@ class McpProtocol(
                 try {
                     for (i in 0 until maxCalls) {
                         val c = calls.getJSONObject(i)
-                        val subName = c.getString("name")
+                        val subName = c.optString("name", "").ifBlank { c.optString("tool", "") }
+                        if (subName.isBlank()) throw IllegalArgumentException("batch_calls item $i is missing tool name")
                         if (subName == "batch_calls") throw IllegalArgumentException("Nested batch_calls not allowed")
-                        val subArgs = c.optJSONObject("arguments") ?: JSONObject()
+                        val subArgs = extractBatchSubArgs(c)
                         val res = dispatchTool(subName, subArgs)
                         results.put(
                             JSONObject()
@@ -800,7 +801,29 @@ class McpProtocol(
         add("hollow_model", "Remove fully enclosed interior voxels from the active layer.")
         add("mirror_model", "Mirror active layer voxels across axis x, y, or z.", JSONObject().put("axis", strProp("x|y|z")))
         add("clear_model", "Clear all voxels on the active layer and frame.")
-        add("batch_calls", "Execute up to 64 tool calls inside a single atomic Undo transaction.", JSONObject().put("calls", JSONArrayProp("Array of {name, arguments} calls")), listOf("calls"))
+        add(
+            "batch_calls",
+            "Execute up to 64 tool calls inside a single atomic Undo transaction.",
+            JSONObject().put(
+                "calls",
+                JSONObject()
+                    .put("type", "array")
+                    .put("description", "Array of {name, arguments} calls (max 64)")
+                    .put(
+                        "items",
+                        JSONObject()
+                            .put("type", "object")
+                            .put(
+                                "properties",
+                                JSONObject()
+                                    .put("name", strProp("MCP tool name to call"))
+                                    .put("arguments", JSONObject().put("type", "object").put("description", "Arguments object for that tool"))
+                            )
+                            .put("required", JSONArray().put("name").put("arguments"))
+                    )
+            ),
+            listOf("calls")
+        )
 
         add("add_layer", "Add a new voxel layer and make it active.", JSONObject().put("name", strProp("Layer name")))
         add("delete_layer", "Delete layer by index.", JSONObject().put("index", intProp("Layer index")), listOf("index"))
@@ -848,6 +871,28 @@ class McpProtocol(
         add("crop_to_selection", "Crop the entire volume dimensions to the active 3D selection.")
 
         return arr
+    }
+
+    private fun extractBatchSubArgs(item: JSONObject): JSONObject {
+        // Preferred: nested JSON object under "arguments" (or aliases "args" / "params")
+        for (key in listOf("arguments", "args", "params")) {
+            item.optJSONObject(key)?.let { return it }
+            val rawStr = item.optString(key, "").trim()
+            if (rawStr.startsWith("{")) {
+                runCatching { JSONObject(rawStr) }.getOrNull()?.let { return it }
+            }
+        }
+        // Fallback: some models flatten sub-tool arguments directly onto the call item object
+        val reserved = setOf("name", "tool", "arguments", "args", "params")
+        val flattened = JSONObject()
+        val keys = item.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k !in reserved) {
+                flattened.put(k, item.opt(k))
+            }
+        }
+        return flattened
     }
 
     private fun JSONArrayProp(desc: String): JSONObject =

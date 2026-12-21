@@ -475,4 +475,39 @@ class McpProtocolTest {
         val rotResp = JSONObject(proto.handleJsonRpc("""{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"rotate_selection"}}""")!!)
         assertFalse(rotResp.getJSONObject("result").getBoolean("isError"))
     }
+
+    @Test
+    fun batchCallsExposesTypedItemsSchemaAndAcceptsFlexibleArgs() {
+        val (proto, engine) = createProtocol()
+        val tools = JSONObject(proto.getToolsJson()).getJSONArray("tools")
+        var batchSchema: JSONObject? = null
+        for (i in 0 until tools.length()) {
+            val t = tools.getJSONObject(i)
+            if (t.getString("name") == "batch_calls") {
+                batchSchema = t.getJSONObject("inputSchema")
+                break
+            }
+        }
+        assertNotNull(batchSchema)
+        val callsProp = batchSchema!!.getJSONObject("properties").getJSONObject("calls")
+        assertEquals("array", callsProp.getString("type"))
+        val items = callsProp.getJSONObject("items")
+        assertEquals("object", items.getString("type"))
+        assertTrue(items.getJSONObject("properties").has("name"))
+        assertTrue(items.getJSONObject("properties").has("arguments"))
+
+        val resp = JSONObject(
+            proto.handleJsonRpc(
+                """{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"batch_calls","arguments":{"calls":[
+                    {"tool":"fill_box","args":{"x0":0,"y0":0,"z0":0,"x1":0,"y1":0,"z1":0,"color":1}},
+                    {"name":"fill_box","arguments":"{\"x0\":1,\"y0\":0,\"z0\":0,\"x1\":1,\"y1\":0,\"z1\":0,\"color\":2}"},
+                    {"name":"fill_box","x0":2,"y0":0,"z0":0,"x1":2,"y1":0,"z1":0,"color":3}
+                ]}}}"""
+            )!!
+        )
+        assertFalse(resp.getJSONObject("result").getBoolean("isError"))
+        assertEquals(1, engine.getVoxel(0, 0, 0))
+        assertEquals(2, engine.getVoxel(1, 0, 0))
+        assertEquals(3, engine.getVoxel(2, 0, 0))
+    }
 }

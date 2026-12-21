@@ -57,7 +57,8 @@ data class ChatRequest(
     val messages: List<OpenAiMessage>,
     val tools: List<OpenAiToolDef> = emptyList(),
     val temperature: Double = 0.7,
-    val maxTokens: Int? = null
+    val maxTokens: Int? = null,
+    val reasoningEffort: String? = null
 )
 
 data class ChatResponse(
@@ -145,8 +146,8 @@ class OpenAiCompatClient(
         conn.setRequestProperty("Accept", "text/event-stream, application/json")
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("User-Agent", "Voxnib-Android")
-        if (request.apiKey.isNotBlank()) {
-            conn.setRequestProperty("Authorization", "Bearer ${request.apiKey}")
+        AiEndpoints.authHeaders(endpoint, request.apiKey).forEach { (name, value) ->
+            conn.setRequestProperty(name, value)
         }
         activeConnection.set(conn)
         val job = currentCoroutineContext()[Job]
@@ -284,8 +285,10 @@ class OpenAiCompatClient(
 
     suspend fun listModels(baseUrl: String, apiKey: String): List<String> =
         withContext(Dispatchers.IO) {
+            val endpoint = modelsEndpoint(baseUrl)
+            if (endpoint.isBlank()) throw OpenAiException("Enter a Base URL first.")
             val body = execute(
-                url = modelsEndpoint(baseUrl),
+                url = endpoint,
                 method = "GET",
                 apiKey = apiKey,
                 body = null,
@@ -320,8 +323,8 @@ class OpenAiCompatClient(
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
         }
-        if (apiKey.isNotBlank()) {
-            conn.setRequestProperty("Authorization", "Bearer ${apiKey}")
+        AiEndpoints.authHeaders(url, apiKey).forEach { (name, value) ->
+            conn.setRequestProperty(name, value)
         }
         activeConnection.set(conn)
         val job = currentCoroutineContext()[Job]
@@ -361,26 +364,14 @@ class OpenAiCompatClient(
     companion object {
         const val DATA_URL_PREFIX = "data:image/png;base64,"
 
-        /** Strips trailing slashes and appends `/chat/completions` (idempotent). */
-        fun chatEndpoint(baseUrl: String): String {
-            val clean = baseUrl.trim().trimEnd('/')
-            return when {
-                clean.isEmpty() -> ""
-                clean.endsWith("/chat/completions") -> clean
-                else -> "$clean/chat/completions"
-            }
-        }
+        /** Normalized chat-completions endpoint (suffix-safe, Gemini-aware). */
+        fun chatEndpoint(baseUrl: String): String = AiEndpoints.chatEndpoint(baseUrl)
 
-        /** Strips trailing slashes and appends `/models` (idempotent). */
-        fun modelsEndpoint(baseUrl: String): String {
-            val clean = baseUrl.trim().trimEnd('/')
-            return when {
-                clean.isEmpty() -> ""
-                clean.endsWith("/models") -> clean
-                clean.endsWith("/chat/completions") -> clean.removeSuffix("/chat/completions") + "/models"
-                else -> "$clean/models"
-            }
-        }
+        /**
+         * Model-listing endpoint. Gemini's OpenAI-compat shim answers 404 on `/models`, so it is
+         * listed through the native `GET /v1beta/models` endpoint instead.
+         */
+        fun modelsEndpoint(baseUrl: String): String = AiEndpoints.modelsEndpoint(baseUrl)
 
         fun buildChatPayload(request: ChatRequest): JSONObject {
             val messages = JSONArray()
@@ -392,6 +383,7 @@ class OpenAiCompatClient(
                 .put("messages", messages)
                 .put("temperature", request.temperature)
             request.maxTokens?.let { root.put("max_tokens", it) }
+            request.reasoningEffort?.takeIf { it.isNotBlank() }?.let { root.put("reasoning_effort", it) }
             if (request.tools.isNotEmpty()) {
                 val tools = JSONArray()
                 request.tools.forEach { def ->
@@ -552,25 +544,7 @@ class OpenAiCompatClient(
             return cleaned.ifEmpty { null } to thoughts.joinToString("\n\n")
         }
 
-        fun parseModelsResponse(body: String): List<String> {
-            val root = try {
-                JSONObject(body)
-            } catch (e: Exception) {
-                throw OpenAiException("Provider returned a non-JSON models list")
-            }
-            val data = root.optJSONArray("data") ?: return emptyList()
-            val ids = ArrayList<String>(data.length())
-            for (i in 0 until data.length()) {
-                val item = data.opt(i)
-                val id = when (item) {
-                    is JSONObject -> item.optString("id", "")
-                    is String -> item
-                    else -> ""
-                }
-                if (id.isNotBlank()) ids.add(id)
-            }
-            return ids.sorted()
-        }
+        fun parseModelsResponse(body: String): List<String> = AiEndpoints.parseModels(body)
 
         private fun extractContent(raw: Any?): String? = when (raw) {
             null, JSONObject.NULL -> null

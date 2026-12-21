@@ -76,6 +76,19 @@ enum class AiVerbosity(val id: String, val label: String, val promptInstruction:
     }
 }
 
+enum class AiReasoningEffort(val id: String, val label: String, val apiValue: String?) {
+    AUTO("auto", "Auto", null),
+    NONE("none", "Off", "none"),
+    LOW("low", "Low", "low"),
+    MEDIUM("medium", "Medium", "medium"),
+    HIGH("high", "High", "high");
+
+    companion object {
+        fun fromId(id: String?): AiReasoningEffort =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
 data class AiSettings(
     val presetId: String = AiProviderPresets.OpenAI.id,
     val baseUrl: String = AiProviderPresets.OpenAI.baseUrl,
@@ -88,17 +101,22 @@ data class AiSettings(
     val compactToolSet: Boolean = true,
     val showThinking: Boolean = false,
     val verbosity: AiVerbosity = AiVerbosity.BALANCED,
-    val voxelCraftGuide: Boolean = true
+    val voxelCraftGuide: Boolean = true,
+    val reasoningEffort: AiReasoningEffort = AiReasoningEffort.AUTO
 ) {
-    fun sanitized(): AiSettings = copy(
-        presetId = presetId.ifBlank { AiProviderPresets.Custom.id },
-        baseUrl = baseUrl.trim().trimEnd('/'),
-        model = model.trim(),
-        apiKey = apiKey.trim(),
-        systemPromptAddon = systemPromptAddon.trim(),
-        maxToolSteps = maxToolSteps.coerceIn(MIN_TOOL_STEPS, MAX_TOOL_STEPS),
-        temperature = temperature.coerceIn(MIN_TEMPERATURE, MAX_TEMPERATURE)
-    )
+    fun sanitized(): AiSettings {
+        val (baseWithoutInlineKey, inlineKey) = AiEndpoints.splitInlineKey(baseUrl)
+        val effectiveKey = apiKey.trim().ifBlank { inlineKey }
+        return copy(
+            presetId = presetId.ifBlank { AiProviderPresets.Custom.id },
+            baseUrl = AiEndpoints.normalizeBaseUrl(baseWithoutInlineKey),
+            model = AiEndpoints.normalizeModelId(model),
+            apiKey = effectiveKey,
+            systemPromptAddon = systemPromptAddon.trim(),
+            maxToolSteps = maxToolSteps.coerceIn(MIN_TOOL_STEPS, MAX_TOOL_STEPS),
+            temperature = temperature.coerceIn(MIN_TEMPERATURE, MAX_TEMPERATURE)
+        )
+    }
 
     fun isLocalEndpoint(): Boolean {
         val host = runCatching { java.net.URI(baseUrl.trim()).host }.getOrNull()?.lowercase() ?: return false

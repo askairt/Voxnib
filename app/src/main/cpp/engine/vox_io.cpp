@@ -2,10 +2,13 @@
 #include "voxel_mesher.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
 
 namespace voxnib {
 
@@ -31,6 +34,56 @@ uint32_t readU32(const uint8_t* p) {
            (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
 }
+
+void appendString(std::vector<uint8_t>& out, const std::string& s) {
+    appendU32(out, static_cast<uint32_t>(s.size()));
+    out.insert(out.end(), s.begin(), s.end());
+}
+
+void appendDict(std::vector<uint8_t>& out, const std::vector<std::pair<std::string, std::string>>& entries) {
+    appendU32(out, static_cast<uint32_t>(entries.size()));
+    for (const auto& kv : entries) {
+        appendString(out, kv.first);
+        appendString(out, kv.second);
+    }
+}
+
+bool readString(const uint8_t* data, size_t end, size_t& pos, std::string& out) {
+    if (pos + 4 > end) return false;
+    const uint32_t len = readU32(data + pos);
+    pos += 4;
+    if (len > end - pos) return false;
+    out.assign(reinterpret_cast<const char*>(data + pos), len);
+    pos += len;
+    return true;
+}
+
+std::string formatFloat(float v) {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(4) << v;
+    return ss.str();
+}
+
+float parseFloat(const std::string& s, float fallback) {
+    if (s.empty()) return fallback;
+    char* endPtr = nullptr;
+    const float v = std::strtof(s.c_str(), &endPtr);
+    if (endPtr == s.c_str() || !std::isfinite(v)) return fallback;
+    return v;
+}
+
+bool isDefaultMaterial(const VoxelMaterial& m) {
+    const VoxelMaterial def{};
+    return m.type == def.type &&
+           std::fabs(m.emission - def.emission) <= 0.0001f &&
+           std::fabs(m.metallic - def.metallic) <= 0.0001f &&
+           std::fabs(m.roughness - def.roughness) <= 0.001f;
+}
+
+struct ParsedMatl {
+    int id = 0;
+    VoxelMaterial mat{};
+};
 
 } // namespace
 
@@ -63,11 +116,34 @@ std::vector<uint8_t> VoxIo::writeVox(const VoxelDocument& doc) {
     xyziPayload[2] = static_cast<uint8_t>((count >> 16) & 0xFF);
     xyziPayload[3] = static_cast<uint8_t>((count >> 24) & 0xFF);
 
-    // SIZE chunk (12 bytes) + XYZI chunk + RGBA chunk (1024 bytes)
+    // Build MATL chunks for non-default palette materials (MagicaVoxel 1..255)
+    std::vector<std::vector<uint8_t>> matlPayloads;
+    const auto& mats = doc.materials();
+    for (int i = 1; i < 256; ++i) {
+        const auto& m = mats[i];
+        if (isDefaultMaterial(m)) continue;
+        const std::string typeStr = (m.type == 2) ? "_emit" : (m.type == 1) ? "_metal" : "_diffuse";
+        std::vector<std::pair<std::string, std::string>> dict;
+        dict.emplace_back("_type", typeStr);
+        dict.emplace_back("_emit", formatFloat(m.emission));
+        dict.emplace_back("_metal", formatFloat(m.metallic));
+        dict.emplace_back("_rough", formatFloat(m.roughness));
+
+        std::vector<uint8_t> payload;
+        appendU32(payload, static_cast<uint32_t>(i));
+        appendDict(payload, dict);
+        matlPayloads.push_back(std::move(payload));
+    }
+
+    // SIZE chunk (12 bytes) + XYZI chunk + RGBA chunk (1024 bytes) + MATL chunks
     const uint32_t sizeChunkTotal = 12 + 12;
     const uint32_t xyziChunkTotal = 12 + static_cast<uint32_t>(xyziPayload.size());
     const uint32_t rgbaChunkTotal = 12 + 1024;
-    const uint32_t mainChildrenSize = sizeChunkTotal + xyziChunkTotal + rgbaChunkTotal;
+    uint32_t matlTotalSize = 0;
+    for (const auto& p : matlPayloads) {
+        matlTotalSize += 12 + static_cast<uint32_t>(p.size());
+    }
+    const uint32_t mainChildrenSize = sizeChunkTotal + xyziChunkTotal + rgbaChunkTotal + matlTotalSize;
 
     std::vector<uint8_t> out;
     out.reserve(8 + 12 + mainChildrenSize);
@@ -108,6 +184,14 @@ std::vector<uint8_t> VoxIo::writeVox(const VoxelDocument& doc) {
         out.push_back(static_cast<uint8_t>((argb >> 24) & 0xFF)); // A
     }
 
+    // MATL chunks
+    for (const auto& payload : matlPayloads) {
+        appendTag(out, "MATL");
+        appendU32(out, static_cast<uint32_t>(payload.size()));
+        appendU32(out, 0);
+        out.insert(out.end(), payload.begin(), payload.end());
+    }
+
     return out;
 }
 
@@ -131,6 +215,7 @@ bool VoxIo::readVox(const uint8_t* data, size_t size, VoxelDocument& doc) {
     std::vector<uint8_t> voxels; // packed 4 bytes: x, y, z, color
     std::array<uint32_t, 256> parsedPalette = doc.palette();
     bool gotPalette = false;
+    std::vector<ParsedMatl> parsedMaterials;
 
     while (pos + 12 <= endPos) {
         const char* id = reinterpret_cast<const char*>(data + pos);
@@ -164,6 +249,41 @@ bool VoxIo::readVox(const uint8_t* data, size_t size, VoxelDocument& doc) {
                 parsedPalette[i + 1] = ((a == 0 ? 0xFFu : a) << 24) | (r << 16) | (g << 8) | b;
             }
             gotPalette = true;
+        } else if (std::memcmp(id, "MATL", 4) == 0 && contentSize >= 8) {
+            const size_t contentEnd = contentStart + contentSize;
+            size_t cursor = contentStart;
+            const int matId = static_cast<int>(readU32(data + cursor));
+            cursor += 4;
+            const uint32_t dictCount = readU32(data + cursor);
+            cursor += 4;
+            if (matId >= 1 && matId <= 255) {
+                ParsedMatl pm;
+                pm.id = matId;
+                bool ok = true;
+                for (uint32_t k = 0; k < dictCount; ++k) {
+                    std::string key;
+                    std::string val;
+                    if (!readString(data, contentEnd, cursor, key) ||
+                        !readString(data, contentEnd, cursor, val)) {
+                        ok = false;
+                        break;
+                    }
+                    if (key == "_type") {
+                        if (val == "_emit") pm.mat.type = 2;
+                        else if (val == "_metal") pm.mat.type = 1;
+                        else pm.mat.type = 0;
+                    } else if (key == "_emit") {
+                        pm.mat.emission = std::clamp(parseFloat(val, pm.mat.emission), 0.0f, 3.0f);
+                    } else if (key == "_metal") {
+                        pm.mat.metallic = std::clamp(parseFloat(val, pm.mat.metallic), 0.0f, 1.0f);
+                    } else if (key == "_rough") {
+                        pm.mat.roughness = std::clamp(parseFloat(val, pm.mat.roughness), 0.05f, 1.0f);
+                    }
+                }
+                if (ok) {
+                    parsedMaterials.push_back(pm);
+                }
+            }
         }
 
         pos = contentStart + contentSize + childrenSize;
@@ -171,6 +291,7 @@ bool VoxIo::readVox(const uint8_t* data, size_t size, VoxelDocument& doc) {
 
     if (!gotSize) return false;
     doc.reset(sx, sy, sz);
+    doc.resetMaterials();
     if (gotPalette) {
         std::vector<uint32_t> palColors(parsedPalette.begin() + 1, parsedPalette.end());
         doc.setPalette(palColors);
@@ -178,6 +299,9 @@ bool VoxIo::readVox(const uint8_t* data, size_t size, VoxelDocument& doc) {
 
     const size_t count = voxels.size() / 4;
     doc.beginTransaction();
+    for (const auto& pm : parsedMaterials) {
+        doc.setMaterial(pm.id, pm.mat.type, pm.mat.emission, pm.mat.metallic, pm.mat.roughness);
+    }
     for (size_t i = 0; i < count; ++i) {
         const int vx = voxels[i * 4];
         const int vy = voxels[i * 4 + 1];

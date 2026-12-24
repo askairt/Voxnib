@@ -47,6 +47,7 @@ Prebuilt APKs are published on GitHub Actions under [Releases](https://github.co
 
 ### Recent Changes
 
+- **v0.3.1** — Fixed the Android 11 (API 30) top bar being covered by an opaque system-bar scrim while remaining touchable; system bars are now transparent with contrast enforcement disabled.
 - **v0.3.0** — Added **Pro Mode** (`ProceduralVoxelEngine` + `render_procedural_animation` MCP tool, full 50-tool mode, 16-step floor, transient network auto-retry, `PRO` badge), **Reasoning Effort** picker, `keepScreenOn` during streaming, Gemini model fetch & URL normalization, throttled thinking stream rendering, and typed/flexible MCP `batch_calls`.
 - **v0.2.1** — Persist palette materials (`emissive`, `metal`, `matte`, roughness) across app reload, `.vox` Save/Open, and MCP `export_vox`/`import_vox` via MagicaVoxel `MATL` chunks; added README.
 - **v0.2.0** — Added in-app Voxnib AI chat (OpenAI-compatible SSE streaming, Keystore-encrypted keys, 49 MCP tools in-process, compact 21-tool mode, voxel craft guide, `render_view` vision feedback).
